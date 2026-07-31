@@ -1,0 +1,677 @@
+@import "tailwindcss";
+
+/* ------------------------------------------------------------------
+   Palette
+
+   --field is not a taste decision. It is the measured backdrop of the
+   hero video (rgb 242,242,242 at frame 0, flat across all four corners),
+   and --field-end is that same backdrop at the final frame (237,237,237).
+   Matching them exactly is what makes the video's edge disappear.
+   ------------------------------------------------------------------ */
+:root {
+  /* One surface colour for the whole site.
+   *
+   * There used to be four — bone, stone, and two greys — morphing between
+   * rooms. On paper that reads as "the background evolves as you scroll"; in
+   * practice, neutral greys and warm beiges an eighth of a step apart read as
+   * a colour cast drifting in and out, and the eye tracks it as an error
+   * rather than as intent. A single field is calmer and lets the objects
+   * carry the page.
+   *
+   * #ebebeb is not arbitrary: it is the mean backdrop of the product
+   * photography, so every cutout dissolves into it.
+   *
+   * Declared as channels with --field derived from them, so anything needing the
+   * same hue at a different alpha can say so without restating the value. That
+   * matters more than it looks: `color-mix(in srgb, var(--field) 0%, transparent)`
+   * does *not* give this colour at zero alpha — mixing is premultiplied, so a
+   * 0%-weighted colour contributes no hue at all and the result is transparent
+   * *black*. Gradients to it only look right because browsers interpolate
+   * premultiplied; anything reading the stop directly gets black. */
+  --field-rgb: 235 235 235;
+  --field: rgb(var(--field-rgb));
+  --graphite: #2a2a28;
+  --ink: #121211;
+  --accent: #b4485f;
+
+  --rule: rgb(18 18 17 / 0.13);
+  --rule-strong: rgb(18 18 17 / 0.26);
+
+  /* Contrasting colour for anything fixed over the field. Written by
+     FieldMorph from the colour actually painted; this is the light-room
+     value it holds for all but the closing room. */
+  --on-field: #121211;
+
+  --gutter: 1.25rem;
+
+  /* Height of the fixed bar, derived from the mark it contains (80 + 2×16 /
+     144 + 2×24). Rooms whose content sits at the top of the viewport clear
+     it with this rather than a hand-tuned vh value, which breaks the moment
+     the mark is resized. */
+  --nav-h: 7rem;
+
+  /* Height of the nav row itself — the band the burger and the cart label sit
+     in. Distinct from --nav-h, which also has to clear the mark hanging below
+     the row on desktop. Drawers clear this rather than --nav-h because the mark
+     is not shown over them. */
+  --nav-row-h: 7rem;
+
+  /* Room 03's desktop callout column: total width of the zone that hangs off the
+     plate's right edge, and how much of that is the gap the leaders cross before
+     the text starts. Shared because the plate offsets itself by the zone width
+     (see .plate-offset) and the leaders end where the text begins — three
+     numbers that have to agree, expressed once. */
+  --callout-w: 26ch;
+  --callout-gap: 3.5rem;
+}
+
+@media (min-width: 768px) {
+  :root {
+    --gutter: 2.5rem;
+    --nav-h: 12rem;
+  }
+}
+@media (min-width: 1280px) {
+  :root {
+    --gutter: 4rem;
+  }
+}
+
+@theme inline {
+  --color-field: var(--field);
+  --color-graphite: var(--graphite);
+  --color-ink: var(--ink);
+  --color-accent: var(--accent);
+  --font-display: var(--font-instrument), Georgia, serif;
+  --font-sans: var(--font-grotesk), system-ui, sans-serif;
+}
+
+/* ------------------------------------------------------------------
+   Everything below is layered.
+
+   Tailwind's utilities live in `@layer utilities`, and unlayered CSS beats
+   layered CSS outright — specificity and source order never enter into it.
+   So a bare `.link-underline { display: inline-block }` here silently wins
+   against `hidden`, `sm:flex` and every other display utility applied to the
+   same element. Declaring these in `@layer components` puts them where the
+   cascade expects them: below utilities, overridable per element.
+   ------------------------------------------------------------------ */
+@layer base {
+  html {
+    background: var(--field);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    /* Reserve the scrollbar track always. Anything that hides overflow —
+       the reduced-motion scroll lock — would otherwise collapse it and
+       shift the whole page sideways for as long as it is held. */
+    scrollbar-gutter: stable;
+    /* No rubber-band or pull-to-refresh at the document ends. On touch the
+       normalizer owns the gesture, and an overscroll it does not know about
+       resolves as a bounce that the pinned rooms cannot follow. */
+    overscroll-behavior-y: none;
+  }
+
+  body {
+    background: transparent;
+    color: var(--ink);
+    font-family: var(--font-sans);
+    overflow-x: hidden;
+  }
+
+  * {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  ::selection {
+    background: var(--ink);
+    color: var(--field);
+  }
+}
+
+@layer components {
+/* The one surface. Every room is transparent; this single fixed layer is
+   what GSAP interpolates, so colour changes are continuous across the whole
+   page instead of each section owning a block of colour. */
+/* No will-change here. `background-color` is not a compositable property, so
+   hinting it cannot avoid the repaint — all it does is hold a permanent
+   full-viewport layer for a colour that changes in one room out of seven. */
+.field-layer {
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  background-color: var(--field);
+}
+
+/* Set on <html> by FieldMorph on touch, where the surface changes in one step
+   rather than being interpolated per scroll frame. These transitions are what
+   turn that step back into a fade — the same visual, moved off the main thread
+   and out of the scroll handler.
+ *
+ * The type has to be in here with the background, not just the background. Both
+ * are driven from the same threshold, so easing only the surface would flip the
+ * ink to white a full three quarters of a second before the field behind it
+ * finished going dark — white on near-white, unreadable, for most of a second.
+ *
+ * Scoped to this class because the pointer path writes a new value every frame,
+ * and a transition chasing that would lag the wheel by its own duration. */
+.field-eased #field-layer {
+  transition: background-color 0.75s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.field-eased [data-field],
+.field-eased header {
+  transition:
+    color 0.75s cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 0.3s ease-out;
+}
+
+/* ------------------------------------------------------------------
+   Grain
+
+   Two representations of the same material, chosen by input device.
+
+   `mix-blend-mode` on a full-viewport layer is not a free composite: a blend's
+   backdrop is by definition everything beneath it, so the pinned hero video, the
+   masked plate, the field layer and the drawers all have to be flattened into a
+   backdrop texture, read back, and re-blended every frame anything under it
+   moves. `contain: strict` cannot help with that. On a phone this was the single
+   largest per-frame cost on the page.
+
+   The touch branch drops the blend and drops the viewport-sized filter with it,
+   tiling one 180px rasterisation of the same turbulence instead — seamless
+   because `stitchTiles` is already set, and at the same scale because 180 user
+   units map to 180 CSS px.
+
+   Multiply and normal are interchangeable here, but only because the tile is
+   *black with per-pixel alpha* rather than grey. Multiplying grey noise over a
+   near-white field darkens by `0.035 × (1 − noise)`; compositing black at alpha
+   `1 − noise` darkens by exactly the same amount. Grey under normal blend would
+   lighten as well as darken, which multiply can never do. In the dark closing
+   room both vanish, so parity holds across the whole page.
+   ------------------------------------------------------------------ */
+.grain {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  pointer-events: none;
+  opacity: 0.035;
+  mix-blend-mode: multiply;
+  contain: strict;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .grain {
+    mix-blend-mode: normal;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='g' x='0' y='0' width='100%25' height='100%25' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -0.2126 -0.7152 -0.0722 0 1'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23g)'/%3E%3C/svg%3E");
+    background-repeat: repeat;
+    background-size: 180px 180px;
+    /* Paint the tile once and composite thereafter. */
+    transform: translateZ(0);
+  }
+  /* The viewport-sized filter is never rasterised on touch. */
+  .grain > svg {
+    display: none;
+  }
+}
+
+/* ------------------------------------------------------------------
+   Typography
+   ------------------------------------------------------------------ */
+.display {
+  font-family: var(--font-display);
+  font-weight: 400;
+  line-height: 0.9;
+  letter-spacing: -0.025em;
+}
+
+/* Museum wall label. Used for every eyebrow, placard and nav item. */
+.label {
+  font-family: var(--font-sans);
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.label-sm {
+  font-family: var(--font-sans);
+  text-transform: uppercase;
+  letter-spacing: 0.2em;
+  font-size: 0.625rem;
+  font-weight: 500;
+}
+
+/* ------------------------------------------------------------------
+   Reveal primitives
+
+   Each line/element sits inside a clipped parent so it rises out of a hard
+   mask edge rather than fading in place. GSAP sets the final state; these
+   are only the pre-paint defaults, so nothing flashes before JS runs.
+   ------------------------------------------------------------------ */
+.mask-line {
+  overflow: hidden;
+  display: block;
+}
+
+/* SplitText writes these. The mask wrapper is what the line rises out of.
+ *
+ * The mask is a hard overflow:hidden box sized to the line, and at the tight
+ * leading these headings use, that box cuts through descenders — the tail of
+ * a "g" gets sliced off. The padding gives the mask somewhere to put them;
+ * the matching negative margin keeps the line spacing where it was.
+ *
+ * Deliberately no will-change. This is a class, not an inline style, so a hint
+ * here is permanent and never cleared — around 66 promoted layers on a phone,
+ * each holding a texture for a reveal that plays once and lasts 1.5s. The
+ * reveal reverts its own split on completion (SplitReveal.tsx), so these
+ * elements do not outlive the animation anyway. */
+.split-line {
+  padding-bottom: 0.16em;
+  margin-bottom: -0.16em;
+}
+
+.pre-hidden {
+  opacity: 0;
+}
+
+/* The light reveal, used on touch in place of the per-line mask.
+ *
+ * Two composited properties and nothing else — no wrapper elements, no per-line
+ * stagger, no scroll listener. `.reveal-in` is added once by an
+ * IntersectionObserver (see lib/reveal.ts) and never removed.
+ *
+ * Ordering is load-bearing: `.reveal-in` has to come after `.pre-hidden` because
+ * both are single-class selectors in the same layer, so the later one wins the
+ * opacity. Do not move this above it. */
+.reveal {
+  transform: translate3d(0, 1.5rem, 0);
+  transition:
+    opacity 0.95s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.95s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.reveal-in {
+  opacity: 1;
+  transform: none;
+}
+
+/* ------------------------------------------------------------------
+   Media
+
+   Product photography and the hero video are shot on a near-white studio
+   field. Multiplying them against a page background of the same value
+   dissolves that field completely — a true cutout, with the photographer's
+   own soft plinth shadow left intact. Only valid while the backing colour
+   matches the shot; rooms that depart from near-white put an explicit
+   .plinth panel behind the image instead.
+   ------------------------------------------------------------------ */
+.vitrine {
+  mix-blend-mode: multiply;
+}
+
+.plinth {
+  background: var(--field);
+}
+
+/* Feathered media edge.
+ *
+ *  The hero video's backdrop is not a constant: it brightens, then darkens and
+ *  develops a vertical gradient as the camera pulls back. No single page colour
+ *  can meet a hard edge against all of that. Feathering the last few percent of
+ *  each side turns the boundary into a ramp, so a residual mismatch of a few
+ *  levels is spread over ~60px and falls below the threshold where an edge can
+ *  be seen at all. It also means components that drift to the frame border in
+ *  the late frames fade out instead of being visibly cropped.
+ *
+ *  Top and bottom get a wider feather than the sides — that is where the
+ *  exploded array actually reaches the edge. */
+.feather {
+  -webkit-mask-image: linear-gradient(
+      to bottom,
+      transparent 0%,
+      #000 9%,
+      #000 91%,
+      transparent 100%
+    ),
+    linear-gradient(to right, transparent 0%, #000 5%, #000 95%, transparent 100%);
+  mask-image: linear-gradient(
+      to bottom,
+      transparent 0%,
+      #000 9%,
+      #000 91%,
+      transparent 100%
+    ),
+    linear-gradient(to right, transparent 0%, #000 5%, #000 95%, transparent 100%);
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+}
+
+/* Wider feather, for the product photography.
+ *
+ * The studio field in those frames is not flat: the top of each shot sits at
+ * 235 — exactly the page colour — while the lower half runs 238–240 as the
+ * sweep lifts toward the plinth. Three to five levels is nothing on its own,
+ * but across the short ramp the hero uses it still resolves as a rectangle
+ * with a visible bottom edge. Stretching the ramp to a sixth of the frame
+ * spreads that difference far enough that there is no edge to find, and the
+ * object is well inside the safe area at these crops. */
+.feather-soft {
+  -webkit-mask-image: linear-gradient(
+      to bottom,
+      transparent 0%,
+      #000 17%,
+      #000 83%,
+      transparent 100%
+    ),
+    linear-gradient(to right, transparent 0%, #000 14%, #000 86%, transparent 100%);
+  mask-image: linear-gradient(
+      to bottom,
+      transparent 0%,
+      #000 17%,
+      #000 83%,
+      transparent 100%
+    ),
+    linear-gradient(to right, transparent 0%, #000 14%, #000 86%, transparent 100%);
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+}
+
+/* ------------------------------------------------------------------
+   Rules and links
+   ------------------------------------------------------------------ */
+.hairline {
+  height: 1px;
+  background: var(--rule);
+  transform-origin: left center;
+}
+
+/* Deliberately sets no `display`. The underline only needs a positioning
+   context, and claiming a display value here would fight whatever layout
+   utility the element is actually using. */
+.link-underline {
+  position: relative;
+}
+.link-underline::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: -0.2em;
+  width: 100%;
+  height: 1px;
+  background: currentColor;
+  transform: scaleX(0);
+  transform-origin: right center;
+  transition: transform 0.7s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.link-underline:hover::after,
+.link-underline:focus-visible::after {
+  transform: scaleX(1);
+  transform-origin: left center;
+}
+
+/* Add-to-cart. Outline at rest, filled once it is in the cart; hover fills it
+   the same way so the hover state is a preview of the result. */
+.cta {
+  border-color: var(--rule-strong);
+  background: transparent;
+  color: var(--ink);
+  transition:
+    background-color 0.5s cubic-bezier(0.16, 1, 0.3, 1),
+    color 0.5s cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.cta[data-in-cart] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--field);
+}
+@media (hover: hover) {
+  .cta:hover {
+    background: var(--ink);
+    border-color: var(--ink);
+    color: var(--field);
+  }
+  .cta[data-in-cart]:hover {
+    background: transparent;
+    color: var(--ink);
+  }
+}
+
+/* ------------------------------------------------------------------
+   Nav row
+
+   The bar and both drawer headers are the same row, declared once.
+
+   A drawer used to lay its own header out — different padding, different type
+   size — so opening the cart moved the word "Cart" a few pixels up and to the
+   left, and opening the menu replaced a burger on the left with an X on the
+   right. Both read as the UI jumping, because in both cases the element the
+   finger just touched moved. Sharing the geometry means anything dropped into
+   a slot here lands on the pixel its counterpart in the bar occupies, and the
+   crossfade between them reads as that element staying put.
+
+   Two rules only: the band, and the slot a control sits in. Everything else
+   (which edge, what is in it) stays at the call site.
+   ------------------------------------------------------------------ */
+.nav-row {
+  display: flex;
+  align-items: center;
+  min-height: var(--nav-row-h);
+  padding-top: max(1rem, env(safe-area-inset-top));
+  padding-bottom: 1rem;
+}
+
+/* Desktop top-aligns: the mark is 144px, so centring the controls against it
+   parks them ~96px down the page with nothing else at that height. */
+@media (min-width: 768px) {
+  .nav-row {
+    align-items: flex-start;
+    padding-top: 1.25rem;
+    padding-bottom: 1.5rem;
+  }
+}
+
+/* A control in the row. The height is the touch target, not the type. */
+.nav-slot {
+  display: flex;
+  height: 3rem;
+  align-items: center;
+}
+
+/* Cart panel geometry, shared with its pinned header.
+ *
+ * The header has to be exactly as wide as the panel it belongs to. The cart is
+ * anchored right, so a header spanning the full screen put its close mark out on
+ * the 12vw strip of dimmed page beside the panel — floating on the backdrop,
+ * attached to nothing, which is the worst place on the screen for the one
+ * control that dismisses the thing. Constrained to the panel, the mark lands one
+ * gutter inside the panel's leading edge, which is where the menu's already sits
+ * relative to its own panel. Both drawers close from the same corner of
+ * themselves. */
+.cart-panel {
+  width: 88vw;
+  max-width: 28rem;
+}
+
+/* Nav mark. Pointer-capable devices only — on touch there is no hover, and a
+   sticky :hover state left behind after a tap looks like a stuck element. */
+.logo-mark {
+  transition:
+    transform 0.9s cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 0.6s ease;
+}
+@media (hover: hover) {
+  .logo-mark:hover {
+    transform: translate(-50%, -50%) scale(1.045);
+    opacity: 0.82;
+  }
+  /* On desktop the mark is back in normal flow, so it carries no centring
+     translate and must scale from its own origin instead. */
+  @media (min-width: 768px) {
+    .logo-mark:hover {
+      transform: scale(1.045);
+    }
+  }
+}
+
+/* No press state on touch, deliberately.
+ *
+ * There was one, added when the mark was silently failing to respond, on the
+ * theory that a tap with no acknowledgement is indistinguishable from a tap that
+ * did nothing. That reasoning was sound but it was treating the symptom: the real
+ * problem was the touch scroller swallowing the tap, which `data-tap` now fixes
+ * at the source. With the control actually working, a scale-and-dim on press just
+ * reads as the logo flinching. */
+
+/* ------------------------------------------------------------------
+   Cursor
+   ------------------------------------------------------------------ */
+/* Matches the guard in Cursor.tsx exactly. If these two ever disagree, a
+   touch device hides its cursor without getting a replacement.
+ *
+ * The layer itself is gated from here rather than with a state flag in the
+ * component: the effect already returns early on touch, but its markup does not,
+ * so every phone was carrying a fixed full-viewport layer above the grain whose
+ * children read --on-field and were therefore invalidated by every write
+ * FieldMorph makes. Same query in both rules, so the two cannot drift. */
+.cursor-layer {
+  display: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .cursor-layer {
+    display: block;
+  }
+
+  .cursor-none-fine,
+  .cursor-none-fine * {
+    cursor: none;
+  }
+}
+
+/* ------------------------------------------------------------------
+   Room 03 — the desktop plate
+
+   Everything here is desktop-only now. The mobile room draws the plate at its
+   own size in normal flow, so it has no stage to be cropped against, no
+   feathered edges, no datum and no marker — see the note in RoomCraft. The
+   `.plate-fade`, `.plate-clip` and `.craft-datum-layer` rules that used to live
+   here went with the walk they existed to serve.
+   ------------------------------------------------------------------ */
+
+/* Centres the plate *with* its callouts.
+ *
+ * The labels hang off the plate's right edge but are not part of it, so
+ * centring the plate in its stage put the composition a whole label column
+ * right of centre and left the first third of a very wide room empty. Reserving
+ * the label zone as margin makes flex centre the pair. Margin rather than a
+ * translate because the plate's transform belongs to the parallax. */
+@media (min-width: 1024px) {
+  .plate-offset {
+    margin-right: var(--callout-w);
+  }
+}
+
+/* Callout marker. Sits at the end of a datum line, on the part itself.
+ *
+ * Deliberately the one saturated thing in the room. Everything else is ink on
+ * a grey field and the plate is a pale blue x-ray, so a rose node is read
+ * instantly as "here" — and rose is the colour of the stones the object is set
+ * with, not an arbitrary highlight. Positioning comes from the call site; only
+ * the mark itself is here. */
+.craft-node {
+  --node: 7px;
+  width: var(--node);
+  height: var(--node);
+  /* Centres the mark on its coordinate, so `left: 30%` means the node is at
+     30% rather than starting there. */
+  margin-left: calc(var(--node) / -2);
+  margin-top: calc(var(--node) / -2);
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 10px 2px color-mix(in srgb, var(--accent) 40%, transparent);
+  animation: craft-breathe 2.8s ease-in-out infinite;
+}
+
+/* Two rings, half a cycle apart. One ring reads as a blink with a long pause;
+   two means there is always something travelling outward. */
+.craft-node::before,
+.craft-node::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  animation: craft-ping 2.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+.craft-node::after {
+  animation-delay: 1.4s;
+}
+
+/* These used to be gated to only pulse while the room was on screen, because the
+   mobile marker sat inside a promoted, scroll-driven layer and three infinite
+   animations there kept the compositor awake for the whole session. The mobile
+   marker no longer exists, and these seven are desktop-only — where a phone's
+   frame budget is not the constraint — so the gate went with it. */
+
+@keyframes craft-breathe {
+  0%,
+  100% {
+    opacity: 0.8;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes craft-ping {
+  0% {
+    transform: scale(1);
+    opacity: 0.5;
+  }
+  75%,
+  100% {
+    transform: scale(4.4);
+    opacity: 0;
+  }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+  /* Reaching the end of the cart list must not hand the gesture to the page
+     behind it — the page is locked while the drawer is open, so a chained
+     overscroll has nowhere to go and reads as the drawer sticking. */
+  overscroll-behavior: contain;
+}
+} /* @layer components */
+
+/* ------------------------------------------------------------------
+   Reduced motion — full content parity, no movement.
+   ------------------------------------------------------------------ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+  /* Load-bearing, not decorative. Every reveal on the page starts from this
+     class and every reveal is skipped here, so without it the text that was
+     waiting to be animated in would simply never become visible. */
+  .pre-hidden {
+    opacity: 1;
+  }
+
+  /* Belt and braces. Both reveal paths bail out before they add `.reveal`, so
+     nothing should be carrying its offset here — but if a future call site puts
+     the class in markup instead of adding it from JS, this keeps the block from
+     sitting 1.5rem low with no `reveal-in` ever coming to cancel it. */
+  .reveal {
+    transform: none;
+  }
+}
